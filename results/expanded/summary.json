@@ -1,0 +1,84 @@
+{
+  "config": {
+    "seeds": [
+      7,
+      17,
+      27
+    ],
+    "epochs": 16,
+    "baseline_epochs": 200,
+    "training_threads": 2,
+    "baseline_training_threads": 4,
+    "evaluation_threads": 1,
+    "training_chains": 60,
+    "extra_templates": [
+      "3QYD:A",
+      "1AVU:A",
+      "4J2K:A",
+      "3ZTE:A",
+      "1C9S:B",
+      "9BDS:A",
+      "6GQ9:A",
+      "6ALK:A",
+      "1E09:A",
+      "1YW5:A",
+      "7KKF:A",
+      "1J6Y:A",
+      "4UEI:A",
+      "1IKT:A",
+      "4JGX:A"
+    ],
+    "torch": "2.9.1+cpu"
+  },
+  "means": {
+    "all/original": {
+      "chains": 20,
+      "rmsd": 13.873565799996369,
+      "lddt": 0.10266198828638644,
+      "drmsd": 16.425555596377748,
+      "bond_mae": 2.202473489443461
+    },
+    "all/sequence": {
+      "chains": 20,
+      "rmsd": 14.101150616508482,
+      "lddt": 0.3087681247774559,
+      "drmsd": 7.475529538924647,
+      "bond_mae": 0.012326245661824942
+    },
+    "all/minifold": {
+      "chains": 20,
+      "rmsd": 2.228362827539499,
+      "lddt": 0.8550145314472396,
+      "drmsd": 1.6130237662454734,
+      "bond_mae": 0.017100896523334085
+    },
+    "hit/original": {
+      "chains": 20,
+      "rmsd": 13.873565799996369,
+      "lddt": 0.10266198828638644,
+      "drmsd": 16.425555596377748,
+      "bond_mae": 2.202473489443461
+    },
+    "hit/sequence": {
+      "chains": 20,
+      "rmsd": 14.101150616508482,
+      "lddt": 0.3087681247774559,
+      "drmsd": 7.475529538924647,
+      "bond_mae": 0.012326245661824942
+    },
+    "hit/transfer": {
+      "chains": 20,
+      "rmsd": 2.306279198287277,
+      "lddt": 0.8532830230171911,
+      "drmsd": 1.7067123700971494,
+      "bond_mae": 0.1105858368230254
+    },
+    "hit/minifold": {
+      "chains": 20,
+      "rmsd": 2.228362827539499,
+      "lddt": 0.8550145314472396,
+      "drmsd": 1.6130237662454734,
+      "bond_mae": 0.017100896523334085
+    }
+  }
+}

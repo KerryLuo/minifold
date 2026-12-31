@@ -1,109 +1,91 @@
-## **MiniFold - Protein Scructure Prediction w/ Computational Model**
-With the rise in neural networks being used in predicting how proteins will fold, this model attempts to recreate top models such as AlphaFold with lower complexity. 
+# MiniFold
 
-## Background
-AlphaFold2 is a multicomponent artificial intelligence system that uses machine learning to predict a protein’s 3D structure based on its amino acid sequence. AlphaFold, which was created by DeepMind, is trained on known protein structures and their amino acid sequences from the Protein Data Bank. It uses these known sequences to find relationships and predict how a new protein will fold. AlphaFold also incorporates attention mechanisms to model spatial relationships and refine predictions. Other models, such as RoseTTAFold, use similar techniques to simulate folding. These tools have been very impactful in the bioinformatics field by providing accurate predictions, which aids in drug discovery and disease research. 
+MiniFold predicts the position of one alpha carbon (Cα) per amino acid in a single protein chain. You give it a sequence, and it writes a Cα trace you can open in a molecular viewer. The [trained model](weights/minifold.pt) has 55,803 parameters and runs on a CPU.
 
-![image](https://github.com/user-attachments/assets/5947bf02-c77c-46f8-8ba6-3d08625ea56e)
-
-For my research project, I aim to recreate AlphaFold by creating a model that predicts how a protein will fold based on its amino acid structure. Along with this, I will do a deep dive into how AlphaFold works and create a presentation on its functionality. I am drawn to this project because it is something that I did in the past and hope to finish with this project. I am interested in machine learning, and this project is the perfect intersection between my interests and the content of the class. I hope to gain a greater understanding in how neural networks function and learn more about bioinformatics. 
-
-## Alphafold's Functionality
-AlphaFold’s system works in several stages:
-1. Input Representation: Converts amino acid sequences into numerical features, often supplemented by multiple sequence alignments (MSAs).
-2. Pairwise Attention: Captures relationships between residues, building a spatial map of probable distances and angles.
-3. Structure Module: Predicts 3D atomic coordinates based on learned spatial maps and sequence embeddings.
-4. Iterative Refinement: Recycles predictions multiple times to correct initial errors and improve final outputs.
-
-![image](https://github.com/user-attachments/assets/27f5f46c-d66a-44c8-a2b0-d40f0edf04f9)
-
-Although AlphaFold2 is very complex, my project focuses on capturing the basic idea:
-1. Starting from sequence information.
-2. Using attention mechanisms to model residue interactions.
-3. Predicting a 3D Cα trace.
-
-## Development
-### 1. Data Retrieval
-- Retrieve the first 300 PDB IDs that have the tag "Homo Sapiens"
-- IDs that return an error are skipped over, most likely due to incompatibility or returning a blank value for the sequence
-
-### 2. Preprocessing
-- **FASTA Sequence Preprocessing**:  
-  - Converts an amino acid sequence into a one-hot encoded tensor (20 amino acids → 20-dimensional vectors).
-- **PDB File Retrieval**:  
-  - Downloads the corresponding protein structure (.pdb file) from the RCSB Protein Data Bank.
-- **Cα Coordinate Extraction**:  
-  - Parses the PDB file and extracts the x, y, z coordinates of **Cα atoms** (representing the protein backbone).
-I chose to focus on alpha-carbon atoms due to the nature of the model. Since the model is a scaled down version lacking a lot of the things AlphaFold has, I chose to only focus on the protein backbone. Alpha-carbons are the central point in the backbone of every amino acid, so I only extracted their positions. 
-
-### 3. Model Architecture
-- **Input**:  
-  - Variable-length one-hot encoded sequence.
-  - Each sequences has a different length, so the program needs to adapt
-- **Layers**:
-  - Dense layer with 128 units and GELU activation
-    - Projects the one-hot encoded sequence into a higher-dimensional feature space.
-    - GELU activation provides a smoother, more natural gradient flow than ReLU, helping the model learn complex patterns.
-  - Layer Normalization layer
-    - Normalizes features across each input to stabilize and speed up training.
-  - Multi-Head Attention layer (8 heads, key dimension = 32)
-    - Let's the model learn different patterns in parallel, allowing it to learn more complex relationships. 
-  - Layer Normalization layer
-    - Normalizes the outputs
-  - Dense layer with 128 units and GELU activation
-  - Final Dense layer that predicts 3D coordinates (x, y, z) for each amino acid residue
-
-### 4. Training
-- **Loss Function**: Mean Squared Error (MSE).
-- **Training Setup**:
-  - Trained on multiple sequence-structure pairs. 
-  - 200 epochs of training to fit predicted Cα coordinates to true coordinates.
-
-### 5. Evaluation
-- **Metric**:  
-  - Calculates **Root Mean Square Deviation (RMSD)** between the predicted and true Cα trace.
-  - RMSD is commonly used in protein structure prediction, as it measures the difference in the prediction and the actual based on Euclidean distance. 
-- **Visualization**:  
-  - Generates a 3D plot comparing the predicted trace against the actual structure, allowing visual inspection of prediction accuracy.
+The main question behind this project was how much a small model could learn from similar proteins. MiniFold searches for related sequences with known structures in the [Protein Data Bank (PDB)](https://www.rcsb.org/). It uses those structures as templates. The templates account for most of the improvement.
 
 ## Results
-With a 2:1 train/validation setup, I got an average RMSD score of 26.29953406627689 Å
 
-Below is a graph of one of the better generations, with a score of 9.252 Å
-![image](https://github.com/user-attachments/assets/81c9e9b5-bd45-4aa3-b037-096eb4920eac)
+Both models trained on the same 60 chains. The table gives the mean over 20 held-out chains and three training seeds. With the default library, MiniFold reduced the aligned root mean square deviation (RMSD) by **64%**. It improved the average RMSD on 17 of the 20 chains.
 
-Obviously, the results are not ideal. This is to be expected. 
+| Method | Aligned Cα RMSD (Å) ↓ | Cα lDDT ↑ | Distance RMSD (Å) ↓ |
+| --- | ---: | ---: | ---: |
+| Original architecture, retrained | 13.87 | 0.103 | 16.43 |
+| New model, templates disabled | 14.10 | 0.309 | 7.48 |
+| MiniFold, default library | **5.05** | **0.725** | **3.02** |
+| MiniFold, expanded library (follow-up) | 2.23 | 0.855 | 1.61 |
 
-## Future Steps
-There are several areas for improvement in future work. The results with the given work have a lot of room for improvement. While the general structure is there, a lot needs to be added on to properly imitate AlphaFold and accurately predict proteins structures. 
+**What happens without a template?** The default library had a match for 15 chains. MiniFold averaged 1.80 Å on those chains. Just copying the top template and interpolating gaps gave 1.85 Å. On the other five chains, MiniFold averaged 14.81 Å, slightly worse than the original model's 14.20 Å. Local distances improved, but the overall folds were still inaccurate.
 
-Expand Training Data:
-  - Increase the size and diversity of the dataset by including more PDB entries from a variety of organisms, not just Homo sapiens.
-  - Include longer and more structurally complex proteins to better challenge and train the model.
+For a follow-up, the RCSB search used the sequences of those five misses to find [15 more templates](data/extra.txt). With the same trained weights, RMSD on those five fell to 3.53 Å. This was a targeted expansion after seeing which chains had no match. All 20 now have templates. These results describe a small, hand-picked panel with related proteins, so they don't estimate accuracy on new protein families.
 
-Model Improvements:
-- Implement a recycling mechanism, where the model's predictions are fed back into itself to refine outputs, mimicking AlphaFold’s iterative approach.
-- Explore transformer-based architectures beyond simple multi-head attention for more powerful spatial learning.
+| Pin1, default library | Pin1, expanded library |
+| --- | --- |
+| ![Pin1 predicted from sequence](results/pin1.png) | ![Pin1 predicted with three additional templates](results/pin1-templates.png) |
 
-Predict More than Cα:
-- Expand the model to predict side chain atoms or full-atom coordinates, instead of just the alpha-carbon trace, for more realistic structure predictions.
+The local distance difference test (lDDT) measures how well nearby Cα distances agree, on a scale from 0 to 1. Distance RMSD uses all pairs. Aligned RMSD measures the displacement per Cα after rotation and translation, without allowing a reflection. All three metrics use only positions with experimental coordinates.
 
-Advanced Loss Functions:
-- Experiment with additional loss functions, such as distance matrix loss, to guide the model towards better global folding.
+The old README reported 26.30 Å. That calculation averaged errors per coordinate before alignment and used a different dataset. The baseline here is a PyTorch port of the original architecture, trained for 200 epochs with the original padded coordinate loss and missing experimental sites masked. MiniFold trained for 16 epochs. The benchmark rejects shared PDB entries, identical sequences and alignments with at least 90% identity and 60% observed coverage.
 
-Benchmarking:
-- Compare the model’s performance against standard datasets used in protein structure prediction (e.g., CASP datasets).
+[Default scores](results/scores.csv) · [Default means](results/summary.json) · [Expanded scores](results/expanded/scores.csv) · [Expanded means](results/expanded/summary.json)
 
-## Resources
+## Try it
 
-Jumper, J., Evans, R., Pritzel, A., et al. (2021). [*Highly accurate protein structure prediction with AlphaFold*](https://doi.org/10.1038/s41586-021-03819-2). *Nature*.
+Use Python 3.11 or newer. Run these commands from the repository root in a virtual environment. The first install selects CPU-only PyTorch on Linux or Windows. On macOS, skip that line.
 
-DeepMind. (2021). [*AlphaFold Protein Structure Database*](https://alphafold.ebi.ac.uk/).
+```bash
+python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -e ".[dev,plot]"
+python -m minifold predict --target 1LZ1:A --plot runs/lysozyme.png
+```
 
-RCSB Protein Data Bank. (n.d.). [*PDB - The Single Global Archive for 3D Structural Data of Biological Macromolecules*](https://www.rcsb.org/).
+This runs offline. It predicts human lysozyme, saves `runs/prediction.pdb`, and compares the prediction with the experimental structure. The best local match is hen egg-white lysozyme. About 60% of the aligned residues match.
 
-Baek, M., DiMaio, F., Anishchenko, I., et al. (2021). [*Accurate prediction of protein structures and interactions using a three-track neural network*](https://doi.org/10.1126/science.abj8754). *Science*.
+<img src="results/lysozyme.png" alt="Predicted human lysozyme trace in blue aligned to the experimental trace in orange" width="490">
 
-Senior, A. W., Evans, R., Jumper, J., et al. (2020). [*Improved protein structure prediction using potentials from deep learning*](https://doi.org/10.1038/s41586-019-1923-7). *Nature*.
+For your own sequence, supply a single FASTA record or use `--sequence`. MiniFold accepts 4 to 512 residues, with `X` for an unknown residue. The training chains were 20 to 247 residues long. The optional online search requires at least 25 residues.
 
+```bash
+python -m minifold predict --fasta data/example.fasta --output runs/example.pdb
+python -m minifold predict --fasta data/example.fasta --rcsb --output runs/online.pdb
+python -m minifold predict --target 1PIN:A --extra-templates data/extra.json
+```
 
+**`--rcsb` sends the sequence to the RCSB search service.** Leave it off for private sequences. The online search retrieves representatives of up to eight sequence clusters and adds them to the local candidates. Results can change as the PDB grows. Downloaded structures are cached in `.cache/rcsb/`.
+
+## What changed
+
+The [original model](https://github.com/KerryLuo/minifold/blob/ac5a37e/protein_structure_prediction_molgen_research_project_kerry.py) gave every occurrence of the same amino acid the same input. Since its attention layer had no position information, two alanines in the same sequence received the same predicted coordinates. The original script could also join unrelated chains and shift the labels after a missing residue.
+
+1. **Match each residue to its coordinates.** [The parser](minifold/data.py) reads the canonical sequence and Cα positions from the same PDBx/mmCIF file. It selects one `label_asym_id`, model 1 and the highest occupancy Cα at each `label_seq_id`. Unresolved residues keep their place in the sequence. Training and scoring skip their missing labels.
+2. **Learn distances and handedness.** [The network](minifold/model.py) uses local sequence windows, attention and sequence separation. Each residue pair also receives information about its relationships to other residues. A second pass feeds the first set of distance probabilities back into the network. Since mirror images have the same distances, another output predicts the signed volume formed by four consecutive Cα atoms.
+3. **Find templates.** [The search](minifold/templates.py) aligns sequences with BLOSUM62 and affine gap penalties. It rejects exact sequences, requires 25% to 95% identity and at least 60% coordinate coverage, and filters weak alignments by score. Up to three templates contribute distances. The query's experimental coordinates aren't used to rank them.
+4. **Fit a trace.** [The coordinate optimizer](minifold/predict.py) starts with the best template or, if none qualifies, a 3D embedding of the predicted distances. It adjusts the coordinates to fit the distance estimates while favoring realistic Cα spacing, bond angles and handedness. It also penalizes clashes.
+
+These ideas come from [AlphaFold2](https://doi.org/10.1038/s41586-021-03819-2). MiniFold leaves out the large multiple sequence alignment pipeline, the full Evoformer and the all-atom structure module. It doesn't predict side chains, protein complexes or calibrated confidence scores.
+
+## Reproduce the experiments
+
+```bash
+python -m pytest -q
+python -m minifold benchmark
+python -m minifold benchmark --extra-templates data/extra.json --output runs/expanded
+```
+
+The benchmark trains both architectures from scratch for seeds 7, 17 and 27. It writes per-chain scores, a summary and trained MiniFold weights. Use `--seeds 7` for a single run. Small numerical differences across CPUs and PyTorch versions can change the coordinate optimization, especially without templates.
+
+To train MiniFold alone and use the resulting checkpoint:
+
+```bash
+python -m minifold train --output runs/model.pt
+python -m minifold predict --target 1LZ1:A --weights runs/model.pt
+```
+
+To build your own local library, put whitespace-separated `PDB:label_asym_id` identifiers in a text file like [data/train.txt](data/train.txt). `fetch` downloads the mmCIF files from RCSB and extracts the traces. `--library` replaces the default training or search set. `--extra-templates` adds candidates only at prediction time.
+
+```bash
+python -m minifold fetch data/train.txt runs/library.json
+python -m minifold predict --fasta data/example.fasta --library runs/library.json
+```
+
+The [training](data/train.txt), [test](data/test.txt) and [additional template](data/extra.txt) manifests identify the source entries for the bundled snapshots. Structural data come from the [wwPDB archive](https://www.wwpdb.org/about/usage-policies), distributed under CC0. Use the bundled JSON files to reproduce the measurements, since archived entries can be revised.
