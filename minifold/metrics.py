@@ -44,17 +44,18 @@ def _kabsch_rotation(p: np.ndarray, q: np.ndarray) -> np.ndarray:
     return vt.T @ correction @ u.T
 
 
-def align(pred, true) -> np.ndarray:
+def align(pred, true, *, apply_to=None) -> np.ndarray:
     """Align ``pred`` onto ``true`` with a proper rigid transform (rotation + translation).
 
     Uses the Kabsch algorithm with a reflection correction so the result is a
-    proper rotation. Returns a new array of aligned ``pred`` coordinates.
+    proper rotation. Optionally apply the fitted transform to a full trace.
     """
     p, q = _validate_coords(pred, true, min_atoms=1)
     p_centroid = p.mean(axis=0)
     q_centroid = q.mean(axis=0)
     rotation = _kabsch_rotation(p - p_centroid, q - q_centroid)
-    return (p - p_centroid) @ rotation.T + q_centroid
+    points = p if apply_to is None else np.asarray(apply_to)
+    return (points - p_centroid) @ rotation.T + q_centroid
 
 
 def rmsd(pred, true) -> float:
