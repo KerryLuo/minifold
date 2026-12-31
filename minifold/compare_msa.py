@@ -50,9 +50,7 @@ def compare(weights, output, *, refresh=False):
         state = torch.load(path, weights_only=True, map_location="cpu")
         if any(overlaps(n, s, c) for c in targets for n, s in state["training"]):
             raise ValueError(f"Training overlap in {path}")
-        model = MiniFold()
-        model.load_state_dict(state["weights"])
-        models.append((path.stem, model.eval()))
+        models.append((path.stem, MiniFold.from_checkpoint(state)))
 
     rows = []
     for index, c in enumerate(targets):

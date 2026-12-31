@@ -1,5 +1,7 @@
 """A small sequence-to-distance model and a port of the original baseline."""
 
+from typing import ClassVar
+
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -47,26 +49,46 @@ def volume(x: torch.Tensor) -> torch.Tensor:
 
 
 class MiniFold(nn.Module):
-    def __init__(self):
+    # Residue width, convolution width, pair width and number of attention blocks.
+    SIZES: ClassVar = {"tiny": (48, 64, 24, 1), "medium": (192, 256, 64, 4)}
+
+    def __init__(self, size="tiny"):
         super().__init__()
-        self.embedding = nn.Embedding(len(ALPHABET), 48)
+        self.size_name = size
+        width, hidden, pairs, depth = self.SIZES[size]
+        self.register_buffer("edges", EDGES, persistent=False)
+        self.embedding = nn.Embedding(len(ALPHABET), width)
         self.local = nn.Sequential(
-            nn.Conv1d(48, 64, 5, padding=2),
+            nn.Conv1d(width, hidden, 5, padding=2),
             nn.GELU(),
-            nn.Conv1d(64, 48, 5, padding=2),
+            nn.Conv1d(hidden, width, 5, padding=2),
         )
-        self.encoder = nn.TransformerEncoderLayer(48, 4, 96, batch_first=True, activation="gelu")
-        self.chirality = nn.Linear(48, 1)
-        self.project = nn.Linear(48, 24)
-        self.separation = nn.Embedding(33, 24)
-        self.size = nn.Linear(1, 24)
+        blocks = [
+            nn.TransformerEncoderLayer(width, 4, 2 * width, batch_first=True, activation="gelu")
+            for _ in range(depth)
+        ]
+        # Preserve parameter names for existing 55k checkpoints.
+        self.encoder = blocks[0] if depth == 1 else nn.Sequential(*blocks)
+        self.chirality = nn.Linear(width, 1)
+        self.project = nn.Linear(width, pairs)
+        self.separation = nn.Embedding(33, pairs)
+        self.size = nn.Linear(1, pairs)
         self.transition = nn.Sequential(
-            nn.LayerNorm(24), nn.Linear(24, 32), nn.GELU(), nn.Linear(32, 24)
+            nn.LayerNorm(pairs),
+            nn.Linear(pairs, hidden // 2),
+            nn.GELU(),
+            nn.Linear(hidden // 2, pairs),
         )
-        self.triangle = nn.Linear(24, 4)
-        self.update = nn.Linear(4, 24)
-        self.recycle = nn.Linear(len(CENTERS), 24, bias=False)
-        self.out = nn.Linear(24, len(CENTERS))
+        self.triangle = nn.Linear(pairs, 4)
+        self.update = nn.Linear(4, pairs)
+        self.recycle = nn.Linear(len(CENTERS), pairs, bias=False)
+        self.out = nn.Linear(pairs, len(CENTERS))
+
+    @classmethod
+    def from_checkpoint(cls, checkpoint):
+        model = cls(checkpoint.get("size", "tiny"))
+        model.load_state_dict(checkpoint.get("weights", checkpoint))
+        return model.eval()
 
     def forward(self, tokens: torch.Tensor, cycles: int = 2):
         """One unpadded chain. Recycle pair distributions with shared weights."""
@@ -75,7 +97,7 @@ class MiniFold(nn.Module):
         chirality = self.chirality(x[1:-2]).squeeze(-1).tanh()
         residue = self.project(x)
         n = len(tokens)
-        index = torch.arange(n)
+        index = torch.arange(n, device=tokens.device)
         sep = (index[:, None] - index).abs()
         z = residue[:, None] + residue[None, :]
         z = z + self.separation(sep.clamp(max=32)) + self.size(x.new_tensor([n / 150]))
@@ -91,12 +113,13 @@ class MiniFold(nn.Module):
 
 
 def loss(model: MiniFold, chain: Chain) -> torch.Tensor:
-    logits, signed = model(encode(chain.sequence))
-    coords = torch.as_tensor(chain.coords, dtype=torch.float32)
-    valid = torch.as_tensor(chain.observed)
+    device = model.edges.device
+    logits, signed = model(encode(chain.sequence).to(device))
+    coords = torch.as_tensor(chain.coords, dtype=torch.float32, device=device)
+    valid = torch.as_tensor(chain.observed, device=device)
     pairs = (valid[:, None] & valid[None, :]).triu(diagonal=1)
     distances = torch.cdist(coords.nan_to_num(), coords.nan_to_num())[pairs]
-    ce = F.cross_entropy(logits[pairs], torch.bucketize(distances, EDGES), reduction="none")
+    ce = F.cross_entropy(logits[pairs], torch.bucketize(distances, model.edges), reduction="none")
     # Upweight local geometry, which otherwise contributes very few of the L² labels.
     i, j = pairs.nonzero(as_tuple=True)
     weight = 1 + 5 * (j - i <= 6)
@@ -174,8 +197,14 @@ def train(chains: list[Chain], epochs: int, seed: int) -> MiniFold:
     return net.eval()
 
 
-def save_model(model: MiniFold, chains: list[Chain], path):
+def checkpoint_data(model: MiniFold, chains: list[Chain]) -> dict:
     """Include training sequences so scored predictions can enforce held-out targets."""
-    torch.save(
-        {"weights": model.state_dict(), "training": [(c.name, c.sequence) for c in chains]}, path
-    )
+    return {
+        "size": model.size_name,
+        "weights": {name: t.to("cpu", copy=True) for name, t in model.state_dict().items()},
+        "training": [(c.name, c.sequence) for c in chains],
+    }
+
+
+def save_model(model: MiniFold, chains: list[Chain], path):
+    torch.save(checkpoint_data(model, chains), path)

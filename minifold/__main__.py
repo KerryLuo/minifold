@@ -138,8 +138,7 @@ def main(argv=None):
             for candidate in discover(sequence, exclude):
                 if not target or not overlaps(candidate.name, candidate.sequence, target):
                     library.append(candidate)
-        model = MiniFold()
-        model.load_state_dict(checkpoint.get("weights", checkpoint))
+        model = MiniFold.from_checkpoint(checkpoint)
         profile = None
         family = find_family(sequence) if args.find_family else args.pfam
         if family:
