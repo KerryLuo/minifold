@@ -3,9 +3,11 @@
 import gzip
 import json
 import re
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlencode
 from urllib.request import urlopen
 
 import gemmi
@@ -62,23 +64,74 @@ def parse_chain(block: gemmi.cif.Block, label: str) -> Chain:
     return Chain(f"{block.name.upper()}:{label}", seq, coords)
 
 
-def fetch(name: str, cache: Path = Path(".cache/rcsb")) -> Chain:
-    if not re.fullmatch(r"[0-9A-Za-z]{4}:[0-9A-Za-z]+", name):
-        raise ValueError(f"Expected PDB:label_asym_id, received {name!r}")
-    code, label = name.split(":")
+def _entry(code: str, cache: Path = Path(".cache/rcsb")) -> gemmi.cif.Block:
+    if not re.fullmatch(r"[0-9A-Za-z]{4}", code):
+        raise ValueError(f"Invalid PDB ID: {code!r}")
     cache.mkdir(parents=True, exist_ok=True)
     path = cache / f"{code.upper()}.cif.gz"
     if path.exists():
         raw = path.read_bytes()
     else:
         with urlopen(f"https://files.rcsb.org/download/{path.name}", timeout=30) as response:
-            raw = response.read()
+            raw = response.read(10_000_001)
+            if len(raw) > 10_000_000:
+                raise ValueError(f"{code} exceeds the 10 MB compressed file limit")
     block = gemmi.cif.read_string(gzip.decompress(raw)).sole_block()
     if block.name.upper() != code.upper():
-        raise ValueError(f"Unexpected RCSB response for {name}")
+        raise ValueError(f"Unexpected RCSB response for {code}")
     if not path.exists():
         path.write_bytes(raw)
-    return parse_chain(block, label)
+    return block
+
+
+def fetch(name: str, cache: Path = Path(".cache/rcsb")) -> Chain:
+    if not re.fullmatch(r"[0-9A-Za-z]{4}:[0-9A-Za-z]+", name):
+        raise ValueError(f"Expected PDB:label_asym_id, received {name!r}")
+    code, label = name.split(":")
+    return parse_chain(_entry(code, cache), label)
+
+
+def discover(sequence: str, exclude: str = "") -> list[Chain]:
+    """Opt-in RCSB search. Download representatives of up to eight sequence clusters."""
+    if not 25 <= len(sequence) <= 512 or set(sequence) - set(ALPHABET):
+        raise ValueError("RCSB search expects 25 to 512 residues (standard letters or X)")
+    query = {
+        "query": {
+            "type": "terminal",
+            "service": "sequence",
+            "parameters": {
+                "evalue_cutoff": 0.001,
+                "identity_cutoff": 0.3,
+                "sequence_type": "protein",
+                "value": sequence,
+            },
+        },
+        "return_type": "polymer_entity",
+        "request_options": {
+            "group_by": {"aggregation_method": "sequence_identity", "similarity_cutoff": 90},
+            "group_by_return_type": "representatives",
+            "paginate": {"start": 0, "rows": 8},
+        },
+    }
+    params = urlencode({"json": json.dumps(query, separators=(",", ":"))})
+    with urlopen(f"https://search.rcsb.org/rcsbsearch/v2/query?{params}", timeout=30) as response:
+        if response.status == 204:
+            return []
+        results = json.load(response)["result_set"]
+    chains = []
+    for result in results:
+        code, entity = result["identifier"].split("_")
+        if code.upper() == exclude.upper():
+            continue
+        try:
+            block = _entry(code)
+            for label, eid in block.find("_struct_asym.", ["id", "entity_id"]):
+                if eid == entity:
+                    chains.append(parse_chain(block, label))
+                    break
+        except (KeyError, ValueError, RuntimeError, OSError) as error:
+            warnings.warn(f"Skipping {code}: {error}", stacklevel=2)
+    return chains
 
 
 def save(chains: list[Chain], path: Path) -> None:
@@ -108,7 +161,12 @@ def load(path: Path) -> list[Chain]:
 
 
 def download(manifest: Path, path: Path) -> None:
-    names = manifest.read_text().split()
+    names = []
+    for item in manifest.read_text().split():
+        code, label = item.split(":")
+        names.append(f"{code.upper()}:{label}")
+    if not names:
+        raise ValueError("Empty manifest")
     # A single task per entry avoids racing to write a shared cache file.
     entries = {}
     for name in names:

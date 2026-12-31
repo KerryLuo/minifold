@@ -9,7 +9,7 @@ from Bio import SeqIO
 from Bio.SeqUtils import seq3
 
 from .benchmark import benchmark, score
-from .data import download, load
+from .data import discover, download, load
 from .model import MiniFold, train
 from .plot import plot_comparison
 from .predict import predict
@@ -37,7 +37,7 @@ def save_pdb(path: Path, sequence: str, coords: np.ndarray):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="minifold", description=__doc__)
-    parser.add_argument("--threads", type=positive, default=2)
+    parser.add_argument("--threads", type=positive, default=2, help="MiniFold training threads")
     commands = parser.add_subparsers(dest="command", required=True)
     fetch = commands.add_parser("fetch", help="download a list of PDB:label_asym_id chains")
     fetch.add_argument("manifest", type=Path)
@@ -57,7 +57,11 @@ def main(argv=None):
     source.add_argument("--target", help="use one chain in --test and report accuracy")
     infer.add_argument("--plot", type=Path, help="save comparison PNG (requires --target)")
     infer.add_argument("--weights", type=Path, default=Path("weights/minifold.pt"))
-    infer.add_argument("--no-templates", action="store_true")
+    templates = infer.add_mutually_exclusive_group()
+    templates.add_argument("--no-templates", action="store_true")
+    templates.add_argument(
+        "--rcsb", action="store_true", help="send sequence to RCSB and add related PDB templates"
+    )
     infer.add_argument("--output", type=Path, default=Path("runs/prediction.pdb"))
     for cmd in (fit, run, infer):
         cmd.add_argument("--library", type=Path, default=Path("data/train.json"))
@@ -65,6 +69,9 @@ def main(argv=None):
         cmd.add_argument("--epochs", type=positive, default=16)
     for cmd in (run, infer):
         cmd.add_argument("--test", type=Path, default=Path("data/test.json"))
+        cmd.add_argument(
+            "--extra-templates", type=Path, help="add a template snapshot for inference only"
+        )
     args = parser.parse_args(argv)
     torch.set_num_threads(args.threads)
     if args.command == "fetch":
@@ -83,10 +90,14 @@ def main(argv=None):
             args.epochs,
             args.baseline_epochs,
             args.baseline_threads,
+            load(args.extra_templates) if args.extra_templates else [],
         )
     else:
+        torch.set_num_threads(1)
         if args.plot and not args.target:
             parser.error("--plot requires --target")
+        if args.no_templates and args.extra_templates:
+            parser.error("--extra-templates conflicts with --no-templates")
         target = None
         if args.target:
             target = next((c for c in load(args.test) if c.name == args.target), None)
@@ -98,6 +109,13 @@ def main(argv=None):
         else:
             sequence = args.sequence.strip().upper()
         library = [] if args.no_templates else load(args.library)
+        if args.extra_templates:
+            library.extend(load(args.extra_templates))
+        if args.rcsb:
+            exclude = target.name.split(":")[0] if target else ""
+            library.extend(discover(sequence, exclude))
+        if target:
+            library = [c for c in library if c.name.split(":")[0] != target.name.split(":")[0]]
         model = MiniFold()
         model.load_state_dict(torch.load(args.weights, map_location="cpu", weights_only=True))
         coords, hits = predict(model, sequence, library)

@@ -1,10 +1,14 @@
+import io
+import json
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import gemmi
 import numpy as np
 import pytest
 
-from minifold.data import fetch, load, parse_chain, save
+from minifold import data
+from minifold.data import discover, fetch, load, parse_chain, save
 from minifold.templates import search
 
 
@@ -54,6 +58,39 @@ A 1 CA C 5 1.0 5 6 7
 def test_bad_id_rejected_before_fetch():
     with pytest.raises(ValueError):
         fetch("../:B")
+    with pytest.raises(ValueError):
+        discover("ACD")
+
+
+def test_discovery_queries_clusters_and_excludes_target(monkeypatch):
+    seq = "A" * 50
+
+    def response(url, timeout):
+        query = json.loads(parse_qs(urlparse(url).query)["json"][0])
+        assert query["query"]["parameters"]["value"] == seq
+        assert query["request_options"]["group_by"]["similarity_cutoff"] == 90
+        payload = {"result_set": [{"identifier": "1ABC_1"}, {"identifier": "2ABC_2"}]}
+        stream = io.BytesIO(json.dumps(payload).encode())
+        stream.status = 200
+        return stream
+
+    def entry(code):
+        assert code == "2ABC"
+        return gemmi.cif.read_string(
+            "data_2ABC\nloop_\n_struct_asym.id\n_struct_asym.entity_id\nA 1\nB 2\n"
+        ).sole_block()
+
+    monkeypatch.setattr(data, "urlopen", response)
+    monkeypatch.setattr(data, "_entry", entry)
+    monkeypatch.setattr(data, "parse_chain", lambda block, label: label)
+    assert discover(seq, exclude="1ABC") == ["B"]
+
+
+def test_discovery_no_results(monkeypatch):
+    stream = io.BytesIO()
+    stream.status = 204
+    monkeypatch.setattr(data, "urlopen", lambda url, timeout: stream)
+    assert discover("A" * 40) == []
 
 
 def test_frozen_panel():
@@ -65,3 +102,15 @@ def test_frozen_panel():
     assert sum(bool(search(c.sequence, train)) for c in test) == 15
     for c in test:
         assert not search(c.sequence, train, min_identity=0.9, max_identity=1, min_score=-100)
+
+
+def test_additional_templates_cover_original_misses():
+    from minifold.benchmark import check_split
+
+    train, test, extra = [load(Path(f"data/{key}.json")) for key in ("train", "test", "extra")]
+    assert [c.name for c in extra] == Path("data/extra.txt").read_text().split()
+    check_split(train + extra, test)
+    for c in test:
+        original = search(c.sequence, train)
+        if not original:
+            assert search(c.sequence, extra)

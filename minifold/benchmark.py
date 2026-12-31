@@ -103,8 +103,32 @@ def report(rows: list[dict], output: Path, config: dict) -> None:
     print(summary)
 
 
-def benchmark(library, test_set, output, seeds, epochs, baseline_epochs, baseline_threads=4):
-    check_split(library, test_set)
+def settings(library, extra_templates, seeds, epochs, baseline_epochs, baseline_threads):
+    return {
+        "seeds": seeds,
+        "epochs": epochs,
+        "baseline_epochs": baseline_epochs,
+        "training_threads": torch.get_num_threads(),
+        "baseline_training_threads": baseline_threads,
+        "evaluation_threads": 1,
+        "training_chains": len(library),
+        "extra_templates": [c.name for c in extra_templates],
+        "torch": torch.__version__,
+    }
+
+
+def benchmark(
+    library,
+    test_set,
+    output,
+    seeds,
+    epochs,
+    baseline_epochs,
+    baseline_threads=4,
+    extra_templates=(),
+):
+    templates = [*library, *extra_templates]
+    check_split(templates, test_set)
     output.mkdir(exist_ok=True, parents=True)
     rows = []
     for seed in seeds:
@@ -117,16 +141,11 @@ def benchmark(library, test_set, output, seeds, epochs, baseline_epochs, baselin
             torch.set_num_threads(threads)
         model = train(library, epochs, seed)
         torch.save(model.state_dict(), output / f"minifold-{seed}.pt")
-        rows.extend(evaluate(model, original, library, test_set, seed))
-    report(
-        rows,
-        output,
-        {
-            "seeds": seeds,
-            "epochs": epochs,
-            "baseline_epochs": baseline_epochs,
-            "threads": torch.get_num_threads(),
-            "baseline_training_threads": baseline_threads,
-            "torch": torch.__version__,
-        },
-    )
+        # Small reduction-order changes can alter the LBFGS line search.
+        try:
+            torch.set_num_threads(1)
+            rows.extend(evaluate(model, original, templates, test_set, seed))
+        finally:
+            torch.set_num_threads(threads)
+    config = settings(library, extra_templates, seeds, epochs, baseline_epochs, baseline_threads)
+    report(rows, output, config)
