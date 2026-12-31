@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from minifold.data import Chain
-from minifold.templates import Hit, search
+from minifold.templates import Hit, overlaps, search
 
 QUERY = "ACDEFGHIKLMNPQRSTVWY"
 
@@ -165,3 +165,16 @@ def test_search_takes_no_query_coordinates_argument():
     chain = Chain("near", mutate(QUERY, {19: "A"}), coords_for(len(QUERY)))
     with pytest.raises(TypeError):
         search(QUERY, [chain], coords=coords_for(len(QUERY)))
+
+
+def test_fallback_finds_a_related_domain_inside_longer_chain():
+    query = QUERY * 2
+    core = mutate(query, {5: "H", 9: "W", 13: "I", 18: "H", 27: "K", 32: "D"})
+    longer = "P" * 130 + core + "P" * 130
+    chain = Chain("long", longer, coords_for(len(longer)))
+    assert not search(query, [chain], local_fallback=False)
+    (hit,) = search(query, [chain])
+    np.testing.assert_equal(hit.coords, chain.coords[130:-130])
+    assert hit.coverage == 1
+    target = Chain("target", query, coords_for(len(query)))
+    assert overlaps("other", "P" * 130 + query + "P" * 130, target)

@@ -11,6 +11,7 @@ from Bio.SeqUtils import seq3
 from .benchmark import benchmark, check_split, score
 from .data import discover, download, load
 from .model import MiniFold, save_model, train
+from .msa import build_alignment, evidence, family_sequences
 from .plot import plot_comparison
 from .predict import predict
 from .templates import overlaps
@@ -58,6 +59,13 @@ def main(argv=None):
     source.add_argument("--target", help="use one chain in --test and report accuracy")
     infer.add_argument("--plot", type=Path, help="save comparison PNG (requires --target)")
     infer.add_argument("--weights", type=Path, default=Path("weights/minifold.pt"))
+    alignment = infer.add_mutually_exclusive_group()
+    alignment.add_argument(
+        "--homologs", type=Path, help="local FASTA database of related sequences"
+    )
+    alignment.add_argument("--msa", type=Path, help="query-first A3M alignment, optionally gzipped")
+    alignment.add_argument("--pfam", help="fetch a protein family from UniProtKB by Pfam ID")
+    infer.add_argument("--save-msa", type=Path, help="save the projected alignment as A3M")
     templates = infer.add_mutually_exclusive_group()
     templates.add_argument("--no-templates", action="store_true")
     templates.add_argument(
@@ -127,9 +135,23 @@ def main(argv=None):
                     library.append(candidate)
         model = MiniFold()
         model.load_state_dict(checkpoint.get("weights", checkpoint))
-        coords, hits = predict(model, sequence, library)
+        profile = None
+        msa_path = family_sequences(args.pfam) if args.pfam else args.msa or args.homologs
+        if msa_path:
+            alignment = build_alignment(sequence, msa_path, aligned=bool(args.msa))
+            if args.save_msa:
+                alignment.save(args.save_msa)
+            profile = evidence(alignment)
+            n_contacts = int((profile.contacts > 0).sum()) // 2
+            print(
+                f"MSA: {profile.depth} sequences, effective depth {profile.effective_depth:.1f}, "
+                f"{n_contacts} candidate contacts"
+            )
+        elif args.save_msa:
+            parser.error("--save-msa requires --homologs, --pfam or --msa")
+        coords, hits = predict(model, sequence, library, msa=profile)
         if not hits:
-            print("No template used. Sequence-only predictions have high uncertainty.")
+            print("No structural template used. The global fold is highly uncertain.")
         for hit in hits:
             print(f"{hit.name}: {hit.identity:.1%} identity, {hit.coverage:.1%} coverage")
         save_pdb(args.output, sequence, coords)

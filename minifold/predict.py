@@ -6,6 +6,7 @@ from torch.nn import functional as F
 
 from .data import ALPHABET, Chain
 from .model import CENTERS, MiniFold, encode, volume
+from .msa import Evidence
 from .templates import Hit, search
 
 
@@ -53,9 +54,13 @@ def restraints(hits: list[Hit], size: int) -> tuple[torch.Tensor, torch.Tensor]:
     return total / weight.clamp_min(1e-8), weight
 
 
-def reconstruct(model: MiniFold, sequence: str, hits: list[Hit]) -> np.ndarray:
+def reconstruct(
+    model: MiniFold, sequence: str, hits: list[Hit], msa: Evidence | None = None
+) -> np.ndarray:
     """Fit coordinates using only predictions, mapped templates and geometry priors."""
     n = len(sequence)
+    if msa is not None and msa.query != sequence:
+        raise ValueError("MSA query differs from the prediction sequence")
     with torch.no_grad():
         logits, signed = model(encode(sequence))
         probs = logits.softmax(-1)
@@ -63,6 +68,10 @@ def reconstruct(model: MiniFold, sequence: str, hits: list[Hit]) -> np.ndarray:
         variance = (probs @ CENTERS.square() - expected.square()).clamp_min(0)
         learned_weight = 1 / (variance + 4)
         ref, confidence = restraints(hits, n)
+        # A reliable mapped distance takes priority over a statistical contact.
+        contacts = None if msa is None else msa.contacts * (confidence == 0)
+        if contacts is not None and not contacts.any():
+            contacts = None
         if hits:
             start = torch.tensor(transfer(hits[0]), dtype=torch.float32)
             # Break collinearity in gaps and give LBFGS a direction at overlaps.
@@ -91,6 +100,8 @@ def reconstruct(model: MiniFold, sequence: str, hits: list[Hit]) -> np.ndarray:
         learned = (learned_weight * (d - expected).square()).sum()
         template = (template_weight * (d - ref).square()).sum()
         loss = 60 * bond + 6 * angle + 2 * repulsion + geometry + learned + template
+        if contacts is not None:
+            loss = loss + (contacts * F.relu(d - 8).square()).sum()
         loss.backward()
         return loss
 
@@ -100,9 +111,11 @@ def reconstruct(model: MiniFold, sequence: str, hits: list[Hit]) -> np.ndarray:
     return xyz.detach().numpy()
 
 
-def predict(model: MiniFold, sequence: str, library: list[Chain]) -> tuple[np.ndarray, list[Hit]]:
+def predict(
+    model: MiniFold, sequence: str, library: list[Chain], *, msa: Evidence | None = None
+) -> tuple[np.ndarray, list[Hit]]:
     sequence = sequence.upper()
     if not 4 <= len(sequence) <= 512 or set(sequence) - set(ALPHABET):
         raise ValueError("Expected 4 to 512 amino acids (standard letters or X)")
     hits = search(sequence, library)
-    return reconstruct(model.eval(), sequence, hits), hits
+    return reconstruct(model.eval(), sequence, hits, msa), hits

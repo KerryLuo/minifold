@@ -22,14 +22,14 @@ class Hit:
     score: float = 0.0
 
 
-@lru_cache(maxsize=1)
-def _alignment_resources() -> tuple[PairwiseAligner, str]:
+@lru_cache(maxsize=2)
+def _alignment_resources(mode="global") -> tuple[PairwiseAligner, str]:
     matrix = substitution_matrices.load("BLOSUM62")
     aligner = PairwiseAligner()
     aligner.substitution_matrix = matrix
     aligner.open_gap_score = -11.0
     aligner.extend_gap_score = -1.0
-    aligner.mode = "global"
+    aligner.mode = mode
     return aligner, "".join(matrix.alphabet)
 
 
@@ -48,15 +48,21 @@ def overlaps(name: str, sequence: str, target: Chain) -> bool:
         return True
     if sequence.upper() == target.sequence.upper():
         return True
-    aligner, alphabet = _alignment_resources()
-    query, q = _prepare(target.sequence, alphabet)
-    template, t = _prepare(sequence, alphabet)
-    qi, ti = next(iter(aligner.align(q, t))).indices
-    paired = (qi >= 0) & (ti >= 0)
-    if paired.sum() < 0.6 * len(query):
-        return False
-    matches = sum(query[i] == template[j] for i, j in zip(qi[paired], ti[paired]))
-    return matches >= 0.9 * paired.sum()
+    for mode in ("global", "local"):
+        aligner, alphabet = _alignment_resources(mode)
+        query, q = _prepare(target.sequence, alphabet)
+        template, t = _prepare(sequence, alphabet)
+        alignment = next(iter(aligner.align(q, t)), None)
+        if alignment is None:
+            continue
+        qi, ti = alignment.indices
+        paired = (qi >= 0) & (ti >= 0)
+        if paired.sum() < 0.6 * len(query):
+            continue
+        matches = sum(query[i] == template[j] for i, j in zip(qi[paired], ti[paired]))
+        if matches >= 0.9 * paired.sum():
+            return True
+    return False
 
 
 def search(
@@ -68,8 +74,9 @@ def search(
     min_identity: float = 0.25,
     min_coverage: float = 0.6,
     min_score: float = 0.5,
+    local_fallback: bool = True,
 ) -> list[Hit]:
-    """Search local template chains by global BLOSUM62 alignment.
+    """Try whole-chain matches first, then look inside longer proteins.
 
     Identity is the fraction of aligned pairs of non-gap residues that match.
     Coverage is the fraction of query residues aligned to a finite template
@@ -81,7 +88,15 @@ def search(
     if top_k <= 0 or not sequence:
         return []
 
-    aligner, alphabet = _alignment_resources()
+    for mode in ("global", "local") if local_fallback else ("global",):
+        hits = _rank(sequence, library, mode, max_identity, min_identity, min_coverage, min_score)
+        if hits:
+            return hits[:top_k]
+    return []
+
+
+def _rank(sequence, library, mode, max_identity, min_identity, min_coverage, min_score):
+    aligner, alphabet = _alignment_resources(mode)
     query, query_safe = _prepare(sequence, alphabet)
     query_len = len(query)
     hits: list[Hit] = []
@@ -105,7 +120,9 @@ def search(
                 f"{template_coords.shape}, expected {(len(template), 3)}"
             )
 
-        alignment = next(iter(aligner.align(query_safe, template_safe)))
+        alignment = next(iter(aligner.align(query_safe, template_safe)), None)
+        if alignment is None:
+            continue
         score = alignment.score / query_len
         if score < min_score:
             continue
@@ -121,6 +138,15 @@ def search(
         coords_out[qi[mapped]] = template_coords[ti[mapped]]
         identity = sum(query[i] == template[j] for i, j in zip(qi, ti)) / len(qi)
         coverage = mapped.sum() / query_len
+        # Local alignments are easier to obtain by chance. Require a substantial
+        # high-scoring region and never rescue a rejected near-duplicate.
+        if mode == "local" and (
+            alignment.score < max(50, len(qi))
+            or len(qi) < 24
+            or identity < 0.30
+            or identity >= 0.90
+        ):
+            continue
         if identity > max_identity or identity < min_identity:
             continue
         if coverage < min_coverage:
@@ -144,4 +170,4 @@ def search(
             hit.name,
         )
     )
-    return hits[:top_k]
+    return hits
