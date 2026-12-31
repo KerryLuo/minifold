@@ -2,6 +2,8 @@
 
 MiniFold predicts the position of one alpha carbon (Cα) per amino acid in a single protein chain. You give it a sequence, and it writes a Cα trace you can open in a molecular viewer. The [trained model](weights/minifold.pt) has 55,803 parameters and runs on a CPU.
 
+**Training on Runpod?** [Follow the setup, training, resume and download instructions](RUNPOD.md). The [training script](train_runpod.py) saves the best validation checkpoint and verifies that it works on a CPU.
+
 The main question behind this project was how much a small model could learn from similar proteins. MiniFold searches for related sequences with known structures in the [Protein Data Bank (PDB)](https://www.rcsb.org/). It uses those structures as templates. The templates account for most of the improvement.
 
 ## Results
