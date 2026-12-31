@@ -122,16 +122,16 @@ class Original(nn.Module):
             nn.Linear(128, 3),
         )
 
-    def forward(self, tokens):
+    def forward(self, tokens, *, key_mask=None):
         x = self.input(F.one_hot(tokens, 21)[..., :20].float())
         b, n, _ = x.shape
         q, k, v = self.qkv(x).reshape(b, n, 3, 8, 32).permute(2, 0, 3, 1, 4)
-        y = F.scaled_dot_product_attention(q, k, v)
+        y = F.scaled_dot_product_attention(q, k, v, attn_mask=key_mask)
         return self.output(y.transpose(1, 2).reshape(b, n, 256))
 
 
-def train_original(chains: list[Chain], epochs: int, seed: int) -> Original:
-    """Reproduce padded raw coordinate MSE. Mask only unresolved experimental sites."""
+def train_original(chains: list[Chain], epochs: int, seed: int, *, mask_padding=False) -> Original:
+    """Reproduce the old padded MSE or exclude padding from attention and loss."""
     torch.manual_seed(seed)
     net = Original()
     optimizer = torch.optim.Adam(net.parameters())
@@ -139,10 +139,17 @@ def train_original(chains: list[Chain], epochs: int, seed: int) -> Original:
     tokens = pad([encode(c.sequence) for c in chains], batch_first=True, padding_value=20)
     targets = pad([torch.tensor(c.coords, dtype=torch.float32) for c in chains], batch_first=True)
     valid = targets.isfinite().all(-1)
+    positions = (
+        torch.arange(tokens.shape[1]) < torch.tensor([len(c.sequence) for c in chains])[:, None]
+    )
+    if mask_padding:
+        valid &= positions
     for _ in range(epochs):
         for idx in torch.randperm(len(chains)).split(32):
             optimizer.zero_grad()
-            error = F.mse_loss(net(tokens[idx])[valid[idx]], targets[idx][valid[idx]])
+            key_mask = positions[idx, None, None, :] if mask_padding else None
+            pred = net(tokens[idx], key_mask=key_mask)
+            error = F.mse_loss(pred[valid[idx]], targets[idx][valid[idx]])
             error.backward()
             optimizer.step()
     return net.eval()
@@ -165,3 +172,10 @@ def train(chains: list[Chain], epochs: int, seed: int) -> MiniFold:
         schedule.step()
         print(f"Epoch {epoch + 1}/{epochs} loss {total / len(chains):.4f}", flush=True)
     return net.eval()
+
+
+def save_model(model: MiniFold, chains: list[Chain], path):
+    """Include training sequences so scored predictions can enforce held-out targets."""
+    torch.save(
+        {"weights": model.state_dict(), "training": [(c.name, c.sequence) for c in chains]}, path
+    )

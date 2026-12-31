@@ -8,11 +8,12 @@ import torch
 from Bio import SeqIO
 from Bio.SeqUtils import seq3
 
-from .benchmark import benchmark, score
+from .benchmark import benchmark, check_split, score
 from .data import discover, download, load
-from .model import MiniFold, train
+from .model import MiniFold, save_model, train
 from .plot import plot_comparison
 from .predict import predict
+from .templates import overlaps
 
 
 def positive(value: str) -> int:
@@ -78,9 +79,10 @@ def main(argv=None):
         args.output.parent.mkdir(parents=True, exist_ok=True)
         download(args.manifest, args.output)
     elif args.command == "train":
-        model = train(load(args.library), args.epochs, args.seed)
+        chains = load(args.library)
+        model = train(chains, args.epochs, args.seed)
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        torch.save(model.state_dict(), args.output)
+        save_model(model, chains, args.output)
     elif args.command == "benchmark":
         benchmark(
             load(args.library),
@@ -111,13 +113,20 @@ def main(argv=None):
         library = [] if args.no_templates else load(args.library)
         if args.extra_templates:
             library.extend(load(args.extra_templates))
+        checkpoint = torch.load(args.weights, map_location="cpu", weights_only=True)
+        if target:
+            if "training" not in checkpoint:
+                parser.error("Scoring requires a checkpoint with training sequence metadata")
+            if any(overlaps(name, seq, target) for name, seq in checkpoint["training"]):
+                parser.error(f"{target.name} overlaps the checkpoint's training set")
+            check_split(library, [target])
         if args.rcsb:
             exclude = target.name.split(":")[0] if target else ""
-            library.extend(discover(sequence, exclude))
-        if target:
-            library = [c for c in library if c.name.split(":")[0] != target.name.split(":")[0]]
+            for candidate in discover(sequence, exclude):
+                if not target or not overlaps(candidate.name, candidate.sequence, target):
+                    library.append(candidate)
         model = MiniFold()
-        model.load_state_dict(torch.load(args.weights, map_location="cpu", weights_only=True))
+        model.load_state_dict(checkpoint.get("weights", checkpoint))
         coords, hits = predict(model, sequence, library)
         if not hits:
             print("No template used. Sequence-only predictions have high uncertainty.")

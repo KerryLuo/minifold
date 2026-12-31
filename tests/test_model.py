@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 import torch
 
-from minifold.benchmark import check_split, score
+from minifold.benchmark import check_split, score, summarize
 from minifold.data import Chain, load
-from minifold.model import MiniFold, encode, loss, volume
+from minifold.model import MiniFold, Original, encode, loss, volume
 from minifold.predict import embed, predict, restraints
 from minifold.templates import Hit
 
@@ -15,7 +15,9 @@ from minifold.templates import Hit
 def model():
     torch.set_num_threads(2)
     net = MiniFold()
-    net.load_state_dict(torch.load("weights/minifold.pt", map_location="cpu", weights_only=True))
+    net.load_state_dict(
+        torch.load("weights/minifold.pt", map_location="cpu", weights_only=True)["weights"]
+    )
     return net.eval()
 
 
@@ -76,6 +78,46 @@ def test_reject_test_leakage():
     ]:
         with pytest.raises(ValueError):
             check_split([train], [Chain(name, seq, train.coords)])
+
+
+def test_attention_mask_removes_padding_effects():
+    torch.manual_seed(1)
+    baseline = Original().eval()
+    tokens = encode("AHFGXA").unsqueeze(0)
+    padded = torch.nn.functional.pad(tokens, (0, 8), value=20)
+    valid = torch.arange(padded.shape[1]) < tokens.shape[1]
+    pred = baseline(padded, key_mask=valid[None, None, None, :])
+    torch.testing.assert_close(pred[:, valid], baseline(tokens))
+    assert not torch.allclose(baseline(padded)[:, valid], baseline(tokens))
+
+
+def test_original_cohorts_stay_fixed_after_library_expansion():
+    rows = [
+        {
+            "method": "minifold",
+            "target": "A",
+            "base_hit": 1,
+            "available_templates": "T1",
+            "rmsd": 1.0,
+            "lddt": 0.9,
+            "drmsd": 1.0,
+            "bond_mae": 0.01,
+        },
+        {
+            "method": "minifold",
+            "target": "B",
+            "base_hit": 0,
+            "available_templates": "T2",
+            "rmsd": 3.0,
+            "lddt": 0.7,
+            "drmsd": 3.0,
+            "bond_mae": 0.01,
+        },
+    ]
+    means = summarize(rows)
+    assert means["base_hit/minifold"]["rmsd"] == 1.0
+    assert means["base_miss/minifold"]["rmsd"] == 3.0
+    assert means["all/minifold"]["rmsd"] == 2.0
 
 
 def test_offline_prediction_and_ablation(model):

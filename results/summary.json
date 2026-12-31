@@ -22,6 +22,13 @@
       "drmsd": 16.425555596377748,
       "bond_mae": 2.202473489443461
     },
+    "all/masked": {
+      "chains": 20,
+      "rmsd": 13.766287667587132,
+      "lddt": 0.07777061712804471,
+      "drmsd": 16.992124857902475,
+      "bond_mae": 2.03189337849617
+    },
     "all/sequence": {
       "chains": 20,
       "rmsd": 14.101150616508482,
@@ -36,49 +43,63 @@
       "drmsd": 3.019650056046875,
       "bond_mae": 0.012367536476813257
     },
-    "hit/original": {
+    "base_hit/original": {
       "chains": 15,
       "rmsd": 13.763285390963299,
       "lddt": 0.10272131997490472,
       "drmsd": 16.254973401859075,
       "bond_mae": 2.1366094085905285
     },
-    "hit/sequence": {
+    "base_hit/masked": {
+      "chains": 15,
+      "rmsd": 13.652232289154433,
+      "lddt": 0.08206108275827141,
+      "drmsd": 16.697630452242944,
+      "bond_mae": 1.9969321144951715
+    },
+    "base_hit/sequence": {
       "chains": 15,
       "rmsd": 13.86615628875361,
       "lddt": 0.3154331616637074,
       "drmsd": 7.2663211044015155,
       "bond_mae": 0.012751697562634945
     },
-    "hit/transfer": {
+    "base_hit/transfer": {
       "chains": 15,
       "rmsd": 1.8516339064888092,
       "lddt": 0.8691232427866644,
       "drmsd": 1.4350789745406796,
       "bond_mae": 0.12080910302596706
     },
-    "hit/minifold": {
+    "base_hit/minifold": {
       "chains": 15,
       "rmsd": 1.7956634683545667,
       "lddt": 0.8698835911375555,
       "drmsd": 1.3251484605644857,
       "bond_mae": 0.012806751982619364
     },
-    "no_hit/original": {
+    "base_miss/original": {
       "chains": 5,
       "rmsd": 14.204407027095582,
       "lddt": 0.10248399322083165,
       "drmsd": 16.937302179933766,
       "bond_mae": 2.4000657320022585
     },
-    "no_hit/sequence": {
+    "base_miss/masked": {
+      "chains": 5,
+      "rmsd": 14.10845380288523,
+      "lddt": 0.0648992202373647,
+      "drmsd": 17.87560807488106,
+      "bond_mae": 2.136777170499166
+    },
+    "base_miss/sequence": {
       "chains": 5,
       "rmsd": 14.806133599773098,
       "lddt": 0.28877301411870165,
       "drmsd": 8.103154842494042,
       "bond_mae": 0.011049889959394932
     },
-    "no_hit/minifold": {
+    "base_miss/minifold": {
       "chains": 5,
       "rmsd": 14.806133599773098,
       "lddt": 0.28877301411870165,

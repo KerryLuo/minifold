@@ -42,6 +42,23 @@ def _prepare(sequence: str, alphabet: str) -> tuple[str, str]:
     return upper, safe
 
 
+def overlaps(name: str, sequence: str, target: Chain) -> bool:
+    """Check sequence overlap without using either chain's experimental coordinates."""
+    if name.split(":")[0].upper() == target.name.split(":")[0].upper():
+        return True
+    if sequence.upper() == target.sequence.upper():
+        return True
+    aligner, alphabet = _alignment_resources()
+    query, q = _prepare(target.sequence, alphabet)
+    template, t = _prepare(sequence, alphabet)
+    qi, ti = next(iter(aligner.align(q, t))).indices
+    paired = (qi >= 0) & (ti >= 0)
+    if paired.sum() < 0.6 * len(query):
+        return False
+    matches = sum(query[i] == template[j] for i, j in zip(qi[paired], ti[paired]))
+    return matches >= 0.9 * paired.sum()
+
+
 def search(
     sequence: str,
     library: list[Chain],

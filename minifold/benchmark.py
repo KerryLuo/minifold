@@ -9,19 +9,16 @@ import torch
 
 from .data import Chain
 from .metrics import drmsd, lddt, rmsd
-from .model import MiniFold, Original, encode, train, train_original
+from .model import MiniFold, Original, encode, save_model, train, train_original
 from .predict import predict, reconstruct, transfer
-from .templates import search
+from .templates import overlaps, search
 
 
 def check_split(train_set: list[Chain], test_set: list[Chain]) -> None:
-    entries = {c.name.split(":")[0] for c in train_set}
-    sequences = {c.sequence for c in train_set}
     for c in test_set:
-        if c.name.split(":")[0] in entries or c.sequence in sequences:
-            raise ValueError(f"{c.name} overlaps the training set")
-        if search(c.sequence, train_set, min_identity=0.90, max_identity=1.0, min_score=-np.inf):
-            raise ValueError(f"{c.name} has a near-duplicate in training (>=90% identity)")
+        for reference in train_set:
+            if overlaps(reference.name, reference.sequence, c):
+                raise ValueError(f"{c.name} overlaps training or template entry {reference.name}")
 
 
 def score(target: Chain, pred: np.ndarray) -> dict:
@@ -37,14 +34,24 @@ def score(target: Chain, pred: np.ndarray) -> dict:
 
 
 def evaluate(
-    model: MiniFold, original: Original, library: list[Chain], test_set: list[Chain], seed: int
+    model: MiniFold,
+    original: Original,
+    library: list[Chain],
+    test_set: list[Chain],
+    seed: int,
+    *,
+    masked: Original,
+    extra_templates=(),
 ) -> list[dict]:
     rows = []
     for c in test_set:
         with torch.no_grad():
-            baseline = original(encode(c.sequence).unsqueeze(0))[0].numpy()
-        full, hits = predict(model, c.sequence, library)
-        predictions = {"original": baseline, "minifold": full}
+            tokens = encode(c.sequence).unsqueeze(0)
+            baseline = original(tokens)[0].numpy()
+            corrected = masked(tokens)[0].numpy()
+        full, hits = predict(model, c.sequence, [*library, *extra_templates])
+        base_hit = bool(search(c.sequence, library)) if extra_templates else bool(hits)
+        predictions = {"original": baseline, "masked": corrected, "minifold": full}
         if hits:
             predictions["sequence"] = reconstruct(model, c.sequence, [])
             predictions["transfer"] = transfer(hits[0])
@@ -58,6 +65,7 @@ def evaluate(
                     "length": len(c.sequence),
                     "observed": int(c.observed.sum()),
                     "method": method,
+                    "base_hit": int(base_hit),
                     "available_templates": ";".join(h.name for h in hits),
                     "top_identity": hits[0].identity if hits else None,
                     "top_coverage": hits[0].coverage if hits else None,
@@ -70,17 +78,15 @@ def evaluate(
 def summarize(rows: list[dict]) -> dict:
     """Equal weight per target per seed. No transfer-only estimate for missing hits."""
     result = {}
-    for group in ("all", "hit", "no_hit"):
-        for method in ("original", "sequence", "transfer", "minifold"):
-            if method == "transfer" and group != "hit":
-                continue
-            subset = [
-                r
-                for r in rows
-                if r["method"] == method
-                and (group == "all" or bool(r["available_templates"]) == (group == "hit"))
-            ]
-            if not subset:
+    for group in ("all", "base_hit", "base_miss"):
+        cohort = [
+            r for r in rows if group == "all" or bool(int(r["base_hit"])) == (group == "base_hit")
+        ]
+        for method in ("original", "masked", "sequence", "transfer", "minifold"):
+            subset = [r for r in cohort if r["method"] == method]
+            if not subset or (
+                method == "transfer" and not all(r["available_templates"] for r in cohort)
+            ):
                 continue
             result[f"{group}/{method}"] = {
                 "chains": len({r["target"] for r in subset}),
@@ -139,12 +145,23 @@ def benchmark(
             original = train_original(library, baseline_epochs, seed)
         finally:
             torch.set_num_threads(threads)
+        masked = train_original(library, baseline_epochs, seed, mask_padding=True)
         model = train(library, epochs, seed)
-        torch.save(model.state_dict(), output / f"minifold-{seed}.pt")
+        save_model(model, library, output / f"minifold-{seed}.pt")
         # Small reduction-order changes can alter the LBFGS line search.
         try:
             torch.set_num_threads(1)
-            rows.extend(evaluate(model, original, templates, test_set, seed))
+            rows.extend(
+                evaluate(
+                    model,
+                    original,
+                    library,
+                    test_set,
+                    seed,
+                    masked=masked,
+                    extra_templates=extra_templates,
+                )
+            )
         finally:
             torch.set_num_threads(threads)
     config = settings(library, extra_templates, seeds, epochs, baseline_epochs, baseline_threads)

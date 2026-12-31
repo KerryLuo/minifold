@@ -11,6 +11,7 @@ Both models trained on the same 60 chains. The table gives the mean over 20 held
 | Method | Aligned Cα RMSD (Å) ↓ | Cα lDDT ↑ | Distance RMSD (Å) ↓ |
 | --- | ---: | ---: | ---: |
 | Original architecture, retrained | 13.87 | 0.103 | 16.43 |
+| Original architecture, padding masked | 13.77 | 0.078 | 16.99 |
 | New model, templates disabled | 14.10 | 0.309 | 7.48 |
 | MiniFold, default library | **5.05** | **0.725** | **3.02** |
 | MiniFold, expanded library (follow-up) | 2.23 | 0.855 | 1.61 |
@@ -25,7 +26,9 @@ For a follow-up, the RCSB search used the sequences of those five misses to find
 
 The local distance difference test (lDDT) measures how well nearby Cα distances agree, on a scale from 0 to 1. Distance RMSD uses all pairs. Aligned RMSD measures the displacement per Cα after rotation and translation, without allowing a reflection. All three metrics use only positions with experimental coordinates.
 
-The old README reported 26.30 Å. That calculation averaged errors per coordinate before alignment and used a different dataset. The baseline here is a PyTorch port of the original architecture, trained for 200 epochs with the original padded coordinate loss and missing experimental sites masked. MiniFold trained for 16 epochs. The benchmark rejects shared PDB entries, identical sequences and alignments with at least 90% identity and 60% observed coverage.
+The old README reported 26.30 Å. That calculation averaged errors per coordinate before alignment and used a different dataset. The baseline here is a PyTorch port of the original architecture, trained for 200 epochs with the original padded coordinate loss and missing experimental sites masked. A second control excludes padding from both attention and loss. MiniFold trained for 16 epochs.
+
+The benchmark and `predict --target` reject shared PDB entries, identical sequences and alignments with at least 90% identity and 60% sequence coverage. The summaries keep the same 15 `base_hit` and five `base_miss` chains in both experiments. This lets you compare those groups directly after adding templates.
 
 [Default scores](results/scores.csv) · [Default means](results/summary.json) · [Expanded scores](results/expanded/scores.csv) · [Expanded means](results/expanded/summary.json)
 
@@ -72,7 +75,7 @@ python -m minifold benchmark
 python -m minifold benchmark --extra-templates data/extra.json --output runs/expanded
 ```
 
-The benchmark trains both architectures from scratch for seeds 7, 17 and 27. It writes per-chain scores, a summary and trained MiniFold weights. Use `--seeds 7` for a single run. Small numerical differences across CPUs and PyTorch versions can change the coordinate optimization, especially without templates.
+The benchmark trains both architectures from scratch for seeds 7, 17 and 27. It writes per-chain scores, a summary and trained MiniFold weights. Checkpoints include the training chain IDs and sequences for overlap checks. Use `--seeds 7` for a single run. Small numerical differences across CPUs and PyTorch versions can change the coordinate optimization, especially without templates.
 
 To train MiniFold alone and use the resulting checkpoint:
 
