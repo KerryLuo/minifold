@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "minifold"
+version = "0.2.0"
+description = "Small-scale, template-assisted Cα trace prediction"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "biopython>=1.84",
+    "gemmi>=0.7",
+    "torch>=2.6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff"]
+plot = ["matplotlib>=3.8"]
+
+[tool.setuptools]
+packages = ["minifold"]
+
+[tool.ruff]
+line-length = 100
