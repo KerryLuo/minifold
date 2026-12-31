@@ -18,6 +18,9 @@ dependencies = [
 dev = ["pytest>=8", "ruff"]
 plot = ["matplotlib>=3.8"]
 
+[project.scripts]
+minifold = "minifold.__main__:main"
+
 [tool.setuptools]
 packages = ["minifold"]
 
