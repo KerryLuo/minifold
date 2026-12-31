@@ -1,0 +1,65 @@
+{
+  "models": [
+    "minifold-7",
+    "minifold-17",
+    "minifold-27"
+  ],
+  "means": {
+    "no_templates/msa=off": {
+      "chains": 20,
+      "contact_precision": null,
+      "rmsd": 14.101150616508482,
+      "lddt": 0.3087681247774559,
+      "drmsd": 7.475529538924647,
+      "bond_mae": 0.012326245661824942
+    },
+    "no_templates/msa=on": {
+      "chains": 20,
+      "contact_precision": 0.19187600213789419,
+      "rmsd": 13.014974477239425,
+      "lddt": 0.34423288377983596,
+      "drmsd": 7.613004270145816,
+      "bond_mae": 0.015393857285380364
+    },
+    "no_templates/msa=shuffled": {
+      "chains": 20,
+      "contact_precision": 0.03426395939086294,
+      "rmsd": 13.485007049789772,
+      "lddt": 0.3343061570851837,
+      "drmsd": 8.314651868604907,
+      "bond_mae": 0.01758358459919691
+    },
+    "default/msa=off": {
+      "chains": 20,
+      "contact_precision": null,
+      "rmsd": 5.048281001209199,
+      "lddt": 0.7246059468828421,
+      "drmsd": 3.019650056046875,
+      "bond_mae": 0.012367536476813257
+    },
+    "default/msa=on": {
+      "chains": 20,
+      "contact_precision": 0.19187600213789419,
+      "rmsd": 4.832657297061085,
+      "lddt": 0.7335641257192864,
+      "drmsd": 3.0694522897011605,
+      "bond_mae": 0.01350072753460457
+    },
+    "base_miss/msa=off": {
+      "chains": 5,
+      "contact_precision": null,
+      "rmsd": 14.806133599773096,
+      "lddt": 0.28877301411870165,
+      "drmsd": 8.103154842494042,
+      "bond_mae": 0.011049889959394932
+    },
+    "base_miss/msa=on": {
+      "chains": 5,
+      "contact_precision": 0.17782426778242677,
+      "rmsd": 13.902569554679681,
+      "lddt": 0.3240255253573541,
+      "drmsd": 8.279914755266208,
+      "bond_mae": 0.01505720168352127
+    }
+  }
+}

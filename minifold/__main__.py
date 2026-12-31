@@ -9,7 +9,7 @@ from Bio import SeqIO
 from Bio.SeqUtils import seq3
 
 from .benchmark import benchmark, check_split, score
-from .data import discover, download, load
+from .data import discover, download, find_family, load
 from .model import MiniFold, save_model, train
 from .msa import build_alignment, evidence, family_sequences
 from .plot import plot_comparison
@@ -65,6 +65,11 @@ def main(argv=None):
     )
     alignment.add_argument("--msa", type=Path, help="query-first A3M alignment, optionally gzipped")
     alignment.add_argument("--pfam", help="fetch a protein family from UniProtKB by Pfam ID")
+    alignment.add_argument(
+        "--find-family",
+        action="store_true",
+        help="send sequence to RCSB to identify a Pfam family and retrieve UniProtKB relatives",
+    )
     infer.add_argument("--save-msa", type=Path, help="save the projected alignment as A3M")
     templates = infer.add_mutually_exclusive_group()
     templates.add_argument("--no-templates", action="store_true")
@@ -136,7 +141,12 @@ def main(argv=None):
         model = MiniFold()
         model.load_state_dict(checkpoint.get("weights", checkpoint))
         profile = None
-        msa_path = family_sequences(args.pfam) if args.pfam else args.msa or args.homologs
+        family = find_family(sequence) if args.find_family else args.pfam
+        if family:
+            print(f"Pfam family: {family}")
+        elif args.find_family:
+            print("No unambiguous Pfam family found. Skipping MSA restraints.")
+        msa_path = family_sequences(family) if family else args.msa or args.homologs
         if msa_path:
             alignment = build_alignment(sequence, msa_path, aligned=bool(args.msa))
             if args.save_msa:
@@ -148,7 +158,7 @@ def main(argv=None):
                 f"{n_contacts} candidate contacts"
             )
         elif args.save_msa:
-            parser.error("--save-msa requires --homologs, --pfam or --msa")
+            parser.error("--save-msa requires a family or an input alignment")
         coords, hits = predict(model, sequence, library, msa=profile)
         if not hits:
             print("No structural template used. The global fold is highly uncertain.")

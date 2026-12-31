@@ -4,8 +4,10 @@ import gzip
 import json
 import re
 import warnings
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import urlopen
@@ -91,8 +93,9 @@ def fetch(name: str, cache: Path = Path(".cache/rcsb")) -> Chain:
     return parse_chain(_entry(code, cache), label)
 
 
-def discover(sequence: str, exclude: str = "") -> list[Chain]:
-    """Opt-in RCSB search. Download representatives of up to eight sequence clusters."""
+@lru_cache(maxsize=1)
+def _related_entities(sequence: str) -> tuple[str, ...]:
+    """RCSB sequence search shared by the optional family and structure lookups."""
     if not 25 <= len(sequence) <= 512 or set(sequence) - set(ALPHABET):
         raise ValueError("RCSB search expects 25 to 512 residues (standard letters or X)")
     query = {
@@ -116,11 +119,31 @@ def discover(sequence: str, exclude: str = "") -> list[Chain]:
     params = urlencode({"json": json.dumps(query, separators=(",", ":"))})
     with urlopen(f"https://search.rcsb.org/rcsbsearch/v2/query?{params}", timeout=30) as response:
         if response.status == 204:
-            return []
-        results = json.load(response)["result_set"]
+            return ()
+        return tuple(result["identifier"] for result in json.load(response)["result_set"])
+
+
+def find_family(sequence: str) -> str | None:
+    """Vote over Pfam annotations for the four highest ranked sequence clusters."""
+    votes = Counter()
+    for identifier in _related_entities(sequence)[:4]:
+        code, entity = identifier.split("_")
+        url = f"https://data.rcsb.org/rest/v1/core/polymer_entity/{code}/{entity}"
+        with urlopen(url, timeout=30) as response:
+            annotations = json.load(response).get("rcsb_polymer_entity_annotation", [])
+        families = {a["annotation_id"] for a in annotations if a["type"] == "Pfam"}
+        votes.update(sorted(families))
+    ranked = votes.most_common(2)
+    if not ranked or (len(ranked) == 2 and ranked[0][1] == ranked[1][1]):
+        return None
+    return ranked[0][0]
+
+
+def discover(sequence: str, exclude: str = "") -> list[Chain]:
+    """Opt-in RCSB search. Download representatives of up to eight sequence clusters."""
     chains = []
-    for result in results:
-        code, entity = result["identifier"].split("_")
+    for identifier in _related_entities(sequence):
+        code, entity = identifier.split("_")
         if code.upper() == exclude.upper():
             continue
         try:

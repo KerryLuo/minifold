@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +15,28 @@ from .model import MiniFold
 from .msa import build_alignment, evidence, family_sequences
 from .predict import reconstruct
 from .templates import overlaps, search
+
+
+def shuffled(profile, seed):
+    """Keep the weights and sequence separations, randomize which residues are linked."""
+    generator = torch.Generator().manual_seed(seed)
+    contacts = torch.zeros_like(profile.contacts)
+    for offset in range(1, len(profile.query)):
+        diagonal = profile.contacts.diagonal(offset)
+        contacts.diagonal(offset).copy_(
+            diagonal[torch.randperm(len(diagonal), generator=generator)]
+        )
+    return replace(profile, contacts=contacts + contacts.T)
+
+
+def contact_counts(target, profile):
+    """Post-hoc validation only, on pairs with two experimentally observed sites."""
+    i, j = torch.nonzero(profile.contacts.triu(1), as_tuple=True)
+    distances = np.linalg.norm(target.coords[i.numpy()] - target.coords[j.numpy()], axis=-1)
+    return {
+        "within_8A": int((distances <= 8).sum()),
+        "observed_pairs": int(np.isfinite(distances).sum()),
+    }
 
 
 def compare(weights, output, *, refresh=False):
@@ -32,19 +55,23 @@ def compare(weights, output, *, refresh=False):
         models.append((path.stem, model.eval()))
 
     rows = []
-    for c in targets:
+    for index, c in enumerate(targets):
         family = families[c.name]
         snapshot = Path("data/msa") / (c.name.replace(":", "_") + ".a3m.gz")
         if refresh:
             build_alignment(c.sequence, family_sequences(family)).save(snapshot)
         profile = evidence(build_alignment(c.sequence, snapshot, aligned=True))
         hits = search(c.sequence, library)
-        for name, net in models:
-            for use_msa in (False, True):
-                msa = profile if use_msa else None
+        for m, (name, net) in enumerate(models):
+            control = shuffled(profile, 1000 * index + m)
+            for variant, msa in (("off", None), ("on", profile), ("shuffled", control)):
                 raw = reconstruct(net, c.sequence, [], msa)
-                full = reconstruct(net, c.sequence, hits, msa) if hits else raw
-                for mode, pred in (("no_templates", raw), ("default", full)):
+                predictions = {"no_templates": raw}
+                if variant != "shuffled":
+                    predictions["default"] = (
+                        reconstruct(net, c.sequence, hits, msa) if hits else raw
+                    )
+                for mode, pred in predictions.items():
                     rows.append(
                         {
                             "model": name,
@@ -52,16 +79,21 @@ def compare(weights, output, *, refresh=False):
                             "family": family,
                             "templates": len(hits),
                             "mode": mode,
-                            "msa": int(use_msa),
+                            "msa": variant,
                             "depth": profile.depth,
                             "effective_depth": profile.effective_depth,
-                            "contacts": int((profile.contacts > 0).sum()) // 2,
+                            "contacts": int((msa.contacts > 0).sum()) // 2 if msa else 0,
+                            **(
+                                contact_counts(c, msa)
+                                if msa
+                                else {"within_8A": 0, "observed_pairs": 0}
+                            ),
                             **score(c, pred),
                         }
                     )
     means = {}
     for mode in ("no_templates", "default", "base_miss"):
-        for flag in (0, 1):
+        for flag in ("off", "on", "shuffled"):
             cohort = [
                 r
                 for r in rows
@@ -71,8 +103,12 @@ def compare(weights, output, *, refresh=False):
                     or (mode == "base_miss" and not r["templates"] and r["mode"] == "default")
                 )
             ]
+            if not cohort:
+                continue
+            n = sum(r["observed_pairs"] for r in cohort)
             means[f"{mode}/msa={flag}"] = {
                 "chains": len({r["target"] for r in cohort}),
+                "contact_precision": sum(r["within_8A"] for r in cohort) / n if n else None,
                 **{
                     k: float(np.mean([r[k] for r in cohort]))
                     for k in ("rmsd", "lddt", "drmsd", "bond_mae")

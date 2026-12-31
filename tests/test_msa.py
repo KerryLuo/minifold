@@ -6,6 +6,7 @@ import pytest
 import torch
 
 from minifold import msa
+from minifold.compare_msa import shuffled
 from minifold.data import ALPHABET
 from minifold.model import MiniFold
 from minifold.predict import predict
@@ -85,4 +86,11 @@ def test_family_fetch_reuses_cache_and_checks_accession(tmp_path, monkeypatch):
 def test_frozen_example_supplies_contacts():
     query = next(msa.records(Path("data/example.fasta")))[1]
     family = msa.build_alignment(query, Path("data/msa/1LZ1_A.a3m.gz"), aligned=True)
-    assert msa.evidence(family).contacts.any()
+    profile = msa.evidence(family)
+    assert profile.contacts.any()
+    control = shuffled(profile, 2)
+    assert not torch.equal(control.contacts, profile.contacts)
+    for i in range(len(query)):
+        torch.testing.assert_close(
+            control.contacts.diagonal(i).sort().values, profile.contacts.diagonal(i).sort().values
+        )

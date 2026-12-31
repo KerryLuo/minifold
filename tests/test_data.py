@@ -93,6 +93,27 @@ def test_discovery_no_results(monkeypatch):
     assert discover("A" * 40) == []
 
 
+@pytest.mark.parametrize(
+    "accessions,expected",
+    [
+        (["PF00042", "PF00042", "PF00062"], "PF00042"),
+        (["PF00042", "PF00062"], None),
+        ([], None),
+    ],
+)
+def test_family_lookup_requires_clear_vote(accessions, expected, monkeypatch):
+    ids = [f"1ABC_{i}" for i in range(len(accessions))]
+    monkeypatch.setattr(data, "_related_entities", lambda sequence: ids)
+
+    def response(url, timeout):
+        accession = accessions[int(url.split("/")[-1])]
+        annotation = {"type": "Pfam", "annotation_id": accession}
+        return io.BytesIO(json.dumps({"rcsb_polymer_entity_annotation": [annotation]}).encode())
+
+    monkeypatch.setattr(data, "urlopen", response)
+    assert data.find_family("A" * 45) == expected
+
+
 def test_frozen_panel():
     train, test = [load(Path(f"data/{key}.json")) for key in ("train", "test")]
     for chains, key in [(train, "train"), (test, "test")]:
